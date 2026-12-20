@@ -177,6 +177,8 @@ def ask_yes_no_cancel(title, text, replay=None, buttons=("Yes", "No"), detail=""
 def unavailable_hint():
     if sys.platform == "win32":
         return "No native Windows file dialog is available -- type the file name."
+    if sys.platform == "darwin":
+        return "No native macOS file dialog is available -- type the file name."
     return "No file dialog is available (desktop portal) -- type the file name."
 
 

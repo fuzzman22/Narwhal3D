@@ -41,6 +41,8 @@ def platform_name(value: str | None = None) -> str:
         return "linux"
     if value.startswith(("win", "msys", "cygwin")):
         return "windows"
+    if value.startswith(("darwin", "macos", "mac")):
+        return "macos"
     return value.replace(" ", "-").replace("/", "-")
 
 

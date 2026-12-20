@@ -74,6 +74,12 @@ if(UNIX AND NOT APPLE)
     "LINKER:--export-dynamic-symbol=nh_scene_data_remove"
     "LINKER:--export-dynamic-symbol=nh_scene_polylines"
     "LINKER:--export-dynamic-symbol=nh_scene_render")
+elseif(APPLE)
+  # Mach-O: nothing references the scene object, so -u keeps it in the executable,
+  # and -export_dynamic publishes the entry points for dlsym(CDLL(None)).
+  target_link_options(bf_windowmanager INTERFACE
+    "LINKER:-u,_nh_scene_publish_mesh"
+    "LINKER:-export_dynamic")
 elseif(WIN32)
   # The same entry points in blender.exe's export table (MSVC: the /EXPORT form of a .def
   # file), reached in-process through GetModuleHandleW(NULL) + GetProcAddress.

@@ -52,7 +52,7 @@ def _binding():
     if _cache is not None and _cache[0] == signature:
         return _cache[1]
     name = {"win32": "narwhal_pure_core.dll"}.get(
-        sys.platform, "libnarwhal_pure_core.so")
+        sys.platform, "libnarwhal_pure_core.dylib" if sys.platform == "darwin" else "libnarwhal_pure_core.so")
     path = Path(explicit).expanduser() if explicit else Path(__file__).resolve().parent / "native" / name
     with _lock:
         try:

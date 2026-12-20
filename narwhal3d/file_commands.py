@@ -12,6 +12,7 @@ the application state, so every invocation route shares one file workflow.
 from __future__ import annotations
 
 import os
+import sys
 
 from . import commands
 from . import filedialog
@@ -802,8 +803,12 @@ def end_session_if_protected(path):
 # ---------------------------------------------------------------------------
 
 def _data_dir():
-    return (os.environ.get("NARWHAL3D_DATA_DIR")
-            or os.path.join(os.path.expanduser("~"), ".local", "share", "narwhal3d"))
+    explicit = os.environ.get("NARWHAL3D_DATA_DIR")
+    if explicit:
+        return explicit
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Narwhal3D")
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "narwhal3d")
 
 
 class _RecentStore:

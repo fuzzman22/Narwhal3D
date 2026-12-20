@@ -100,7 +100,7 @@ PICK_NO_HIT = -1
 def _library_name() -> str:
     if sys.platform == "win32":
         return "narwhal_selection_core.dll"
-    return "libnarwhal_selection_core.so"
+    return "libnarwhal_selection_core.dylib" if sys.platform == "darwin" else "libnarwhal_selection_core.so"
 
 
 _PACKAGED_LIBRARY = Path(__file__).resolve().parent / "native" / _library_name()

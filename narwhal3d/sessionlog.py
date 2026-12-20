@@ -32,6 +32,9 @@ def log_dir():
     if os.environ.get("NARWHAL3D_NO_DIALOGS"):
         import tempfile
         return os.path.join(tempfile.gettempdir(), f"narwhal3d_test_logs_{os.getpid()}")
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support",
+                            "Narwhal3D", "logs")
     return os.path.join(os.path.expanduser("~"), ".local", "share", "narwhal3d", "logs")
 
 

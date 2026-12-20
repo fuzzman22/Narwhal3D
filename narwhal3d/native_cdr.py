@@ -37,7 +37,7 @@ class NativeCDRRefusal(ValueError):
 def _names():
     if sys.platform.startswith("win"):
         return "narwhal_cdr_core.dll"
-    return "libnarwhal_cdr_core.so"
+    return "libnarwhal_cdr_core.dylib" if sys.platform == "darwin" else "libnarwhal_cdr_core.so"
 
 
 def _candidates():
@@ -49,11 +49,11 @@ def _candidates():
         return
     root = Path(__file__).resolve().parents[1]
     name = _names()
+    platform = ("windows-x86_64" if sys.platform.startswith("win") else
+                "macos-arm64" if sys.platform == "darwin" else "linux-x86_64")
     yield Path(__file__).resolve().parent / "native" / name
-    yield root / "runtime" / ("windows-x86_64" if sys.platform.startswith("win")
-                              else "linux-x86_64") / "bin" / name
-    yield root / "artifacts" / "cdr-core" / ("windows-x86_64" if sys.platform.startswith("win")
-                                               else "linux-x86_64") / name
+    yield root / "runtime" / platform / "bin" / name
+    yield root / "artifacts" / "cdr-core" / platform / name
 
 
 def _load():

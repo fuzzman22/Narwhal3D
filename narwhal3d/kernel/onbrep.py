@@ -23,7 +23,9 @@ ENV_VAR = "NARWHAL3D_BREP_WRITER"
 
 def platform_tag():
     """Return the suffix used by the packaged helper for this Python platform."""
-    return f"{sys.platform}-{platform.machine().lower()}"
+    system = {"darwin": "macos"}.get(sys.platform, sys.platform)
+    machine = {"amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    return f"{system}-{machine}"
 
 
 SHIPPED = os.path.join(

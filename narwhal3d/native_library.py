@@ -19,7 +19,8 @@ def binary():
     else:
         root = Path(__file__).resolve().parents[1]
         name = 'narwhal-library-core.exe' if sys.platform == 'win32' else 'narwhal-library-core'
-        platform = 'windows-x86_64' if sys.platform == 'win32' else 'linux-x86_64'
+        platform = ('windows-x86_64' if sys.platform == 'win32' else
+                    'macos-arm64' if sys.platform == 'darwin' else 'linux-x86_64')
         candidates = [root / 'runtime' / platform / 'bin' / name,
                       root / 'native/library_core/target/release' / name]
     for path in candidates:
@@ -46,6 +47,8 @@ def default_root():
         return Path(explicit).expanduser().absolute()
     if sys.platform == 'win32':
         base = Path(os.environ.get('LOCALAPPDATA', str(Path.home() / 'AppData/Local')))
+    elif sys.platform == 'darwin':
+        base = Path.home() / 'Library' / 'Application Support'
     else:
         # XDG spec: an empty or relative XDG_DATA_HOME is ignored.
         xdg = os.environ.get('XDG_DATA_HOME', '')

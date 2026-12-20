@@ -53,6 +53,8 @@ def _native_library_path():
         return Path(explicit).expanduser().resolve()
     if sys.platform == "win32":
         system, name = "windows", "narwhal_application_core.dll"
+    elif sys.platform == "darwin":
+        system, name = "macos", "libnarwhal_application_core.dylib"
     elif sys.platform.startswith("linux"):
         system, name = "linux", "libnarwhal_application_core.so"
     else:

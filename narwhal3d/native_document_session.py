@@ -56,11 +56,11 @@ class SessionError(RuntimeError):
 def _library_name():
     if sys.platform == "win32":
         return "narwhal_application_core.dll"
-    return "libnarwhal_application_core.so"
+    return "libnarwhal_application_core.dylib" if sys.platform == "darwin" else "libnarwhal_application_core.so"
 
 
 def _platform_tag():
-    system = {"win32": "windows"}.get(sys.platform, sys.platform)
+    system = {"win32": "windows", 'darwin': 'macos'}.get(sys.platform, sys.platform)
     machine = platform.machine().lower()
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
     return f"{system}-{machine}"

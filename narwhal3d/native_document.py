@@ -28,7 +28,8 @@ def _candidates() -> tuple[Path, ...]:
     candidates = []
     if explicit:
         candidates.append(Path(explicit).expanduser())
-    platform_key = "windows-x86_64" if sys.platform == "win32" else "linux-x86_64"
+    platform_key = ("windows-x86_64" if sys.platform == "win32" else
+                    "macos-arm64" if sys.platform == "darwin" else "linux-x86_64")
     candidates.extend((
         Path(__file__).resolve().parent / "native" / _name(),
         root / "runtime" / platform_key / "bin" / _name(),

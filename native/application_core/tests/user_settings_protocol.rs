@@ -287,9 +287,14 @@ fn protocol_roundtrip_large_capacity_negotiation_corrupt_and_for_write_refusal()
         "unexpected error reply: {refused}"
     );
 
-    // Unsupported platform is refused.
+    // macOS resolves under Application Support.
     assert_eq!(
         call_json(json!({"op": "settings_path", "platform": "darwin", "home": "/tmp/h"})),
+        json!({"status": "ok", "path": "/tmp/h/Library/Application Support/Narwhal3D/preferences.json"})
+    );
+    // Unsupported platform is refused.
+    assert_eq!(
+        call_json(json!({"op": "settings_path", "platform": "freebsd", "home": "/tmp/h"})),
         json!({"status": "error", "code": "unsupported_platform"})
     );
 }

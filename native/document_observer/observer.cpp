@@ -185,7 +185,11 @@ public:
     // never touch it (per-row file syscalls made compact slower than legacy on small parts).
     void open_file() {
         if (fd_ >= 0) return;
-#ifndef _WIN32
+#if defined(__APPLE__)
+        // Darwin has no O_TMPFILE; compact observation is Linux-qualified and the
+        // loader refuses it here, so refuse before creating any named scratch.
+        throw std::runtime_error("compact spool not qualified on macOS yet");
+#elif !defined(_WIN32)
         // Linux O_TMPFILE creates an unnamed inode atomically: no unlink race or
         // named residue, even if creation/admission fails. Unsupported FS refuses.
         fd_ = open("/tmp", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
@@ -298,10 +302,18 @@ public:
             throw std::runtime_error("compact runtime hash failed");
         if (fstat(fd_, &after) || before.st_dev != after.st_dev || before.st_ino != after.st_ino
             || before.st_size != after.st_size || after.st_nlink
+#ifdef __APPLE__
+            || before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec
+            || before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec
+            || before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec
+            || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec
+#else
             || before.st_mtim.tv_sec != after.st_mtim.tv_sec
             || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec
             || before.st_ctim.tv_sec != after.st_ctim.tv_sec
-            || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
+            || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec
+#endif
+            )
             throw std::runtime_error("compact spool changed while hashing");
         budget.check();
         return result;

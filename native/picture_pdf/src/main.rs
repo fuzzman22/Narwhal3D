@@ -579,6 +579,7 @@ mod tests {
         let p = page_info(&packet("144 x 72").replace("rot: 0", "rot: 90")).unwrap();
         assert_eq!((p.width, p.height, p.pages), (72., 144., 2));
     }
+    #[cfg(target_os = "linux")] // Poppler rasterization is the Linux runtime route.
     #[test]
     fn real_poppler_first_page_persistent_content_cache() {
         let t = temp("actual");
@@ -623,6 +624,7 @@ mod tests {
         assert!(render(&input, &cache).unwrap_err().contains("64MiB"));
         assert!(fs::read_dir(cache).unwrap().next().is_none());
     }
+    #[cfg(target_os = "linux")] // Poppler rasterization is the Linux runtime route.
     #[test]
     fn actual_encrypted_pdf_refuses() {
         let t = temp("encrypted");
@@ -638,6 +640,7 @@ mod tests {
             .success());
         assert!(render(&locked, &t.0.join("assets")).is_err());
     }
+    #[cfg(target_os = "linux")] // Poppler rasterization is the Linux runtime route.
     #[test]
     fn huge_valid_page_is_pixel_bounded_and_physically_sized() {
         let t = temp("pixels");
@@ -647,6 +650,7 @@ mod tests {
         assert!(p["width"].as_u64().unwrap() <= 4096);
         assert_eq!(p["width_inches"], 200.);
     }
+    #[cfg(target_os = "linux")] // Poppler rasterization is the Linux runtime route.
     #[test]
     fn actual_cropbox_matches_raster_and_physical_size() {
         let t = temp("crop");

@@ -699,7 +699,7 @@ def _zoom_dynamic_binding():
     if _zoom_dynamic_cache is not None and _zoom_dynamic_cache[0] == sig:
         return _zoom_dynamic_cache[1]
 
-    lib_name = "narwhal_pure_core.dll" if sys.platform == "win32" else "libnarwhal_pure_core.so"
+    lib_name = "narwhal_pure_core.dll" if sys.platform == "win32" else "libnarwhal_pure_core.dylib" if sys.platform == "darwin" else "libnarwhal_pure_core.so"
     path = (Path(explicit).expanduser() if explicit is not None
             else Path(__file__).resolve().parent / "native" / lib_name)
     if not path.is_file():

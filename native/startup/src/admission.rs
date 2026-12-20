@@ -185,6 +185,8 @@ pub const REQUIRED: [Core; 3] = [PURE, SELECTION, CDR];
 pub fn library_file(stem: &str) -> String {
     if cfg!(windows) {
         format!("{stem}.dll")
+    } else if cfg!(target_os = "macos") {
+        format!("lib{stem}.dylib")
     } else {
         format!("lib{stem}.so")
     }
@@ -208,9 +210,11 @@ pub fn candidates(
     let name = library_file(core.stem);
     let mut paths = vec![root.join("narwhal3d").join("native").join(&name)];
     if let Some(directory) = core.development_slots {
-        // Same as native_cdr.py: every non-Windows platform uses the linux-x86_64 slot.
+        // Same as native_cdr.py: the slot follows the host platform.
         let platform = if cfg!(windows) {
             "windows-x86_64"
+        } else if cfg!(target_os = "macos") {
+            "macos-arm64"
         } else {
             "linux-x86_64"
         };
@@ -506,6 +510,8 @@ mod tests {
         );
         let platform = if cfg!(windows) {
             "windows-x86_64"
+        } else if cfg!(target_os = "macos") {
+            "macos-arm64"
         } else {
             "linux-x86_64"
         };
@@ -610,6 +616,8 @@ mod tests {
         let packaged = dir.join("narwhal3d").join("native").join(&name);
         let platform = if cfg!(windows) {
             "windows-x86_64"
+        } else if cfg!(target_os = "macos") {
+            "macos-arm64"
         } else {
             "linux-x86_64"
         };

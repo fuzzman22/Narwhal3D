@@ -53,7 +53,7 @@ _native_calls = 0
 
 
 def _library_name() -> str:
-    return "narwhal_pure_core.dll" if sys.platform == "win32" else "libnarwhal_pure_core.so"
+    return "narwhal_pure_core.dll" if sys.platform == "win32" else "libnarwhal_pure_core.dylib" if sys.platform == "darwin" else "libnarwhal_pure_core.so"
 
 
 def _bindings():

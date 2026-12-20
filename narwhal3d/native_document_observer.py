@@ -35,6 +35,8 @@ _SDIST = '8315ec0c177ad4c69e8cc4e6d331c584110e8e8cc9bad294f121f18b4b7ec81a'
 _HOSTS = {
     'linux-x86_64': 'd5fed4447838a0645bfc82cf6ccc684e1c6ca6d4568533e044adf9754de169d4',
     'windows-x86_64': '1b59225812361ffd89e48eb1caf64a9f505aa1613da2058479b0b766fa976ce7',
+    # The stock 8.35.0 macOS universal2 wheel extension from the ARM64 wheel lock.
+    'macos-arm64': '47f89cc841b07d51426e9e71bb3d9f4a55bd688a0683935f5a3769325a3e3f06',
 }
 # OURS: installer marker is explicit selection, not a runtime qualification claim.
 # Keep stock pins independent; snapshot selection never falls back to stock.
@@ -43,7 +45,7 @@ _SNAPSHOT = {
     'wheel_sha256': 'fdc2e992adbe9924afd6f8a70746855c6c547ceee6f058276bc58d9003888334',
     'receipt_sha256': '5958200bf8fdd9a6ccd79b4eac3a7f3793414a726878095a9ab466918226eb13',
 }
-_LIBRARY_SUFFIX = {'linux-x86_64': '.so', 'windows-x86_64': '.pyd'}
+_LIBRARY_SUFFIX = {'linux-x86_64': '.so', 'windows-x86_64': '.pyd', 'macos-arm64': '.so'}
 _LOCK = threading.RLock()
 _loaded: tuple[str, ModuleType] | None = None
 
@@ -94,7 +96,7 @@ def _selected_hosts(tag):
 
 
 def _platform_tag() -> str:
-    system = 'windows' if sys.platform == 'win32' else sys.platform
+    system = {'win32': 'windows', 'darwin': 'macos'}.get(sys.platform, sys.platform)
     machine = platform.machine().lower()
     return f"{system}-{'x86_64' if machine == 'amd64' else machine}"
 

@@ -89,7 +89,7 @@ class _PictureInfo(ctypes.Structure):
 
 
 _LIBRARY_NAME = ("narwhal_pure_core.dll" if sys.platform == "win32" else
-                 "libnarwhal_pure_core.so")
+                 "libnarwhal_pure_core.dylib" if sys.platform == "darwin" else "libnarwhal_pure_core.so")
 _PACKAGED_LIBRARY = str(Path(__file__).resolve().parent / "native" / _LIBRARY_NAME)
 _BIND_LOCK = threading.Lock()
 _BINDING_CACHE = None
@@ -214,8 +214,11 @@ def prepare_image(path):
     if helper is None:
         raise ValueError("PDF Picture rasterizer is not installed for this platform yet")
     # Persistent user DATA, not the temporary directory or an evictable render cache.
-    data = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
-    cache = data / "narwhal3d" / "picture-assets" / "pdf"
+    if sys.platform == "darwin":
+        data = Path.home() / "Library" / "Application Support" / "Narwhal3D"
+    else:
+        data = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "narwhal3d"
+    cache = data / "picture-assets" / "pdf"
     result = converter_process.run([str(helper), path, str(cache)], timeout=20,
                                    memory_mib=512, max_output=8192)
     if result.returncode or result.error or result.timed_out:

@@ -234,7 +234,12 @@ class RequiredEarclip(unittest.TestCase):
             points = list(zip(values[::2],values[1::2]))
             with self.assertRaisesRegex(native.TessellationInputError,'nonfinite'):
                 native.ear_clip(points)
-            self.assertEqual(struct.pack('>d',native.signed_area(points)).hex(),row['area_bits'])
+            area = native.signed_area(points)
+            expected = struct.unpack('>d', bytes.fromhex(row['area_bits']))[0]
+            if expected != expected:  # NaN: IEEE leaves the sign bit/payload unspecified (x86 vs arm64 differ)
+                self.assertNotEqual(area, area)
+            else:
+                self.assertEqual(struct.pack('>d', area).hex(), row['area_bits'])
         self.assertEqual(native._native_calls,0)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'copied ELF fixtures; Windows replay is separately coordinated')

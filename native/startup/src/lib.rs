@@ -229,18 +229,23 @@ mod tests {
     fn launch_file_follows_symlinks_and_preserves_non_utf8_names() {
         use std::os::unix::ffi::OsStrExt;
         let root = scratch("unix");
-        let raw = root.join(OsStr::from_bytes(b"caf\xe9.3dm"));
-        fs::write(&raw, b"x").unwrap();
+        let target = root.join("café.3dm");
+        fs::write(&target, b"x").unwrap();
         let link = root.join("link.3dm");
-        std::os::unix::fs::symlink(&raw, &link).unwrap();
-        assert_eq!(
-            launch_file(&[raw.clone().into_os_string()], &root, None),
-            Some(raw.clone())
-        );
+        std::os::unix::fs::symlink(&target, &link).unwrap();
         assert_eq!(
             launch_file(&[link.clone().into_os_string()], &root, None),
             Some(link)
         );
+        // APFS enforces UTF-8 names (EILSEQ), so the raw-byte half only runs on
+        // filesystems that can store them; the path stays an OsString either way.
+        let raw = root.join(OsStr::from_bytes(b"caf\xe9.3dm"));
+        if fs::write(&raw, b"x").is_ok() {
+            assert_eq!(
+                launch_file(&[raw.clone().into_os_string()], &root, None),
+                Some(raw)
+            );
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -17,11 +17,14 @@ struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new(label: &str) -> Self {
+        Self::under(&std::env::temp_dir(), label)
+    }
+
+    /// A root under `base`, for tests whose path must fit a kernel limit
+    /// (a Unix socket is 104 bytes of `sun_path` on macOS).
+    fn under(base: &Path, label: &str) -> Self {
         let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "narwhal-document-core-test-{}-{label}-{sequence}",
-            std::process::id()
-        ));
+        let path = base.join(format!("nwdc-{}-{label}-{sequence}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir(&path).unwrap();
         Self(path)
@@ -274,7 +277,7 @@ fn staging_symlink_is_rejected() {
 fn staging_special_file_is_rejected() {
     use std::os::unix::net::UnixListener;
 
-    let root = TestDirectory::new("special");
+    let root = TestDirectory::under(Path::new("/tmp"), "special");
     let staging = create_fixture(root.path());
     let socket_path = staging.join("socket");
     let _listener = UnixListener::bind(&socket_path).unwrap();

@@ -4,6 +4,9 @@ This directory defines the fail-closed AppImage scaffold for the public Narwhal 
 
 ## Current 0.4.9 pipeline
 
+Apple Silicon engineering staging and remaining work are tracked in the
+[macOS handoff](../docs/macos-handoff.md). No current-line Mac release is qualified.
+
 Use [RELEASING.md](RELEASING.md) for current Linux AppImage, Windows managed EXE
 and compatibility ZIP preparation. The 0.4.7 measurements and commands below
 are preserved historical evidence, not certification of a new package.

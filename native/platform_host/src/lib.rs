@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One place for platform choices: shared library names, data and config
-//! folders, and available memory. Only Linux and Windows are supported; every
-//! other target gets an explicit `Unsupported` error, never a guessed fallback.
+//! folders, and available memory. Only Linux, macOS and Windows are supported;
+//! every other target gets an explicit `Unsupported` error, never a guessed
+//! fallback.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
     Linux,
+    MacOs,
     Windows,
 }
 
@@ -36,6 +38,8 @@ impl Os {
     pub fn current() -> Result<Self, PlatformError> {
         if cfg!(target_os = "linux") {
             Ok(Self::Linux)
+        } else if cfg!(target_os = "macos") {
+            Ok(Self::MacOs)
         } else if cfg!(windows) {
             Ok(Self::Windows)
         } else {
@@ -47,6 +51,7 @@ impl Os {
     pub fn shared_library_name(self, stem: &str) -> String {
         match self {
             Self::Linux => format!("lib{stem}.so"),
+            Self::MacOs => format!("lib{stem}.dylib"),
             Self::Windows => format!("{stem}.dll"),
         }
     }
@@ -70,8 +75,8 @@ impl Os {
     }
 
     /// Per-user data base folder: Linux `XDG_DATA_HOME` when absolute, else
-    /// `$HOME/.local/share`; Windows `LOCALAPPDATA`, else
-    /// `USERPROFILE\AppData\Local`.
+    /// `$HOME/.local/share`; macOS `$HOME/Library/Application Support`;
+    /// Windows `LOCALAPPDATA`, else `USERPROFILE\AppData\Local`.
     pub fn data_base(self, env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, PlatformError> {
         self.user_base(
             env,
@@ -83,7 +88,8 @@ impl Os {
     }
 
     /// Per-user config base folder: Linux `XDG_CONFIG_HOME` when absolute, else
-    /// `$HOME/.config`; Windows `APPDATA`, else `USERPROFILE\AppData\Roaming`.
+    /// `$HOME/.config`; macOS `$HOME/Library/Application Support`;
+    /// Windows `APPDATA`, else `USERPROFILE\AppData\Roaming`.
     pub fn config_base(
         self,
         env: impl Fn(&str) -> Option<String>,
@@ -116,6 +122,15 @@ impl Os {
                     .map(|p| PathBuf::from(p).join("AppData").join(win_rel))
                     .ok_or(PlatformError::Missing(format!("{win} (or USERPROFILE)"))),
             },
+            // macOS has no XDG split: both application data and configuration
+            // live under Application Support, as Blender and most Mac apps do.
+            Self::MacOs => set("HOME")
+                .map(|home| {
+                    PathBuf::from(home)
+                        .join("Library")
+                        .join("Application Support")
+                })
+                .ok_or(PlatformError::Missing("HOME".into())),
         }
     }
 }
@@ -129,8 +144,56 @@ pub fn parse_meminfo_available(text: &str) -> Option<u64> {
     })
 }
 
+/// Reads one integer `sysctl` value by name on macOS.
+#[cfg(target_os = "macos")]
+fn sysctl_u64(name: &str) -> Result<u64, PlatformError> {
+    use std::ffi::{c_char, c_void, CString};
+
+    extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> i32;
+    }
+
+    let name = CString::new(name).map_err(|_| PlatformError::Missing("sysctl name".into()))?;
+    // Zeroed storage so a 32-bit sysctl value leaves the upper bytes zero.
+    let mut value = [0_u8; 8];
+    let mut length = value.len();
+    // SAFETY: `name` is NUL terminated, `value` is writable for `length` bytes and
+    // the remaining arguments are null/zero, which sysctlbyname accepts.
+    let status = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            value.as_mut_ptr().cast(),
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || length == 0 || length > value.len() {
+        return Err(PlatformError::Missing(format!("sysctl {name:?}")));
+    }
+    Ok(u64::from_ne_bytes(value))
+}
+
 /// Bytes of memory currently available to new work.
 pub fn available_memory() -> Result<u64, PlatformError> {
+    #[cfg(target_os = "macos")]
+    {
+        // Free, speculative and purgeable pages can all be handed to new work.
+        let page = sysctl_u64("hw.pagesize")?;
+        let reclaimable = sysctl_u64("vm.page_free_count")?
+            .saturating_add(sysctl_u64("vm.page_speculative_count")?)
+            .saturating_add(sysctl_u64("vm.page_purgeable_count")?);
+        reclaimable
+            .checked_mul(page)
+            .filter(|bytes| *bytes > 0)
+            .ok_or_else(|| PlatformError::Missing("available memory".into()))
+    }
     #[cfg(target_os = "linux")]
     {
         let text = std::fs::read_to_string("/proc/meminfo")
@@ -172,7 +235,7 @@ pub fn available_memory() -> Result<u64, PlatformError> {
         }
         Ok(status.avail_phys)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         Err(PlatformError::Unsupported("available memory"))
     }
@@ -195,12 +258,35 @@ mod tests {
     fn current_os_is_supported_here() {
         let os = Os::current().unwrap();
         assert_eq!(os == Os::Linux, cfg!(target_os = "linux"));
+        assert_eq!(os == Os::MacOs, cfg!(target_os = "macos"));
+        assert_eq!(os == Os::Windows, cfg!(windows));
     }
 
     #[test]
     fn library_names() {
         assert_eq!(Os::Linux.shared_library_name("narwhal"), "libnarwhal.so");
+        assert_eq!(Os::MacOs.shared_library_name("narwhal"), "libnarwhal.dylib");
         assert_eq!(Os::Windows.shared_library_name("narwhal"), "narwhal.dll");
+    }
+
+    #[test]
+    fn macos_folders_use_application_support() {
+        let base = PathBuf::from("/Users/me")
+            .join("Library")
+            .join("Application Support");
+        let e = [("HOME", "/Users/me")];
+        assert_eq!(
+            Os::MacOs.data_dir("app", env(&e)).unwrap(),
+            base.join("app")
+        );
+        assert_eq!(
+            Os::MacOs.config_dir("app", env(&e)).unwrap(),
+            base.join("app")
+        );
+        assert!(matches!(
+            Os::MacOs.data_dir("app", env(&[])),
+            Err(PlatformError::Missing(_))
+        ));
     }
 
     #[test]

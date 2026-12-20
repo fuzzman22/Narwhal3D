@@ -612,11 +612,12 @@ def _load_workflow_library(library_path=None):
 
     if library_path is None:
         root = pathlib.Path(__file__).resolve().parents[1]
-        system = {"linux": "linux", "win32": "windows"}.get(sys.platform)
+        system = {"linux": "linux", "win32": "windows", "darwin": "macos"}.get(sys.platform)
         arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
         if system is None:
             raise WorkflowUnavailable("workflow_platform_not_validated")
         name = {"linux": "libnarwhal_automation.so",
+                "macos": "libnarwhal_automation.dylib",
                 "windows": "narwhal_automation.dll"}[system]
         library_path = next((p for p in (
             root / "runtime" / f"{system}-{arch}" / "lib" / name,

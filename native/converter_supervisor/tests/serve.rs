@@ -63,10 +63,32 @@ fn reply(value: &Value) -> &str {
 }
 
 fn alive(pid: &str) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
-        && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .unwrap_or_default()
-            .contains(") Z ")
+    if cfg!(target_os = "linux") {
+        return std::path::Path::new(&format!("/proc/{pid}")).exists()
+            && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .unwrap_or_default()
+                .contains(") Z ");
+    }
+    // Darwin has no /proc; `ps` reports the zombie state in its stat field.
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .map(|output| {
+            let state = String::from_utf8_lossy(&output.stdout);
+            let state = state.trim();
+            output.status.success() && !state.is_empty() && !state.starts_with('Z')
+        })
+        .unwrap_or(false)
+}
+
+/// `ulimit -v` in KiB when the supervisor could apply the address-space ceiling.
+/// Darwin does not implement RLIMIT_AS, so the worker there stays unlimited.
+fn address_space_limit() -> String {
+    if cfg!(target_os = "macos") {
+        "unlimited".to_owned()
+    } else {
+        (512 * 1024).to_string()
+    }
 }
 
 const ECHO: &str =
@@ -79,8 +101,9 @@ fn one_contained_worker_answers_many_requests() {
     let second = served.ask("b");
     let (a, b) = (reply(&first), reply(&second));
     let pid = a.split(' ').next().unwrap().to_owned();
-    assert_eq!(a, format!("{pid} a kept none {}", 512 * 1024));
-    assert_eq!(b, format!("{pid} b kept none {}", 512 * 1024));
+    let limit = address_space_limit();
+    assert_eq!(a, format!("{pid} a kept none {limit}"));
+    assert_eq!(b, format!("{pid} b kept none {limit}"));
     assert_eq!(first["last"], false);
     // Closing our stdin revokes the lease: the worker group dies with the supervisor.
     served.input.take();

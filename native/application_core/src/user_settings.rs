@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Settings-file path resolution, tolerant JSON read, and atomic temp+replace write.
 //!
-//! Replaces the retired `narwhal3d/user_settings.py` file I/O helpers. Only
-//! Windows and Linux are supported; other platform identifiers are refused.
+//! Replaces the retired `narwhal3d/user_settings.py` file I/O helpers. Windows,
+//! Linux and macOS are supported; other platform identifiers are refused.
 
 use crate::{MAX_OUTPUT_CAPACITY, MIN_OUTPUT_CAPACITY, contain, error, wire};
 use narwhal_platform_host::Os;
@@ -26,6 +26,7 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 enum Platform {
     Windows,
     Linux,
+    MacOs,
 }
 
 #[derive(Deserialize)]
@@ -76,13 +77,18 @@ fn parse_platform(platform: Option<&str>) -> Result<Platform, &'static str> {
             {
                 Ok(Platform::Windows)
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            {
+                Ok(Platform::MacOs)
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
             {
                 Ok(Platform::Linux)
             }
         }
         Some("windows") | Some("win32") => Ok(Platform::Windows),
         Some("linux") => Ok(Platform::Linux),
+        Some("macos") | Some("darwin") => Ok(Platform::MacOs),
         Some(_) => Err("unsupported_platform"),
     }
 }
@@ -106,7 +112,7 @@ fn resolve_home(explicit: Option<&str>, platform: Platform) -> Option<PathBuf> {
             }
             env_nonempty("HOME").map(PathBuf::from)
         }
-        Platform::Linux => env_nonempty("HOME").map(PathBuf::from),
+        Platform::Linux | Platform::MacOs => env_nonempty("HOME").map(PathBuf::from),
     }
 }
 
@@ -163,6 +169,7 @@ fn resolve_settings_path(
     let (os, folder) = match platform {
         Platform::Windows => (Os::Windows, "Narwhal3D"),
         Platform::Linux => (Os::Linux, "narwhal3d"),
+        Platform::MacOs => (Os::MacOs, "Narwhal3D"),
     };
     let base = os.config_base(lookup).map_err(|_| "home_not_found")?;
     Ok(base.join(folder).join("preferences.json"))
@@ -609,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_path_resolves_windows_and_linux_and_refuses_darwin() {
+    fn settings_path_resolves_windows_linux_and_macos_and_refuses_others() {
         let home = "/tmp/fake-home";
         assert_eq!(
             resolve_settings_path(Some("linux"), Some(""), Some(home), Some(""), Some("")).unwrap(),
@@ -666,6 +673,15 @@ mod tests {
         );
         assert_eq!(
             resolve_settings_path(Some("darwin"), Some(""), Some(home), Some(""), Some(""))
+                .unwrap(),
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Narwhal3D")
+                .join("preferences.json")
+        );
+        assert_eq!(
+            resolve_settings_path(Some("freebsd"), Some(""), Some(home), Some(""), Some(""))
                 .unwrap_err(),
             "unsupported_platform"
         );

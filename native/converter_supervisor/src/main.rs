@@ -176,7 +176,13 @@ fn configure_command(command: &mut Command, memory_mib: Option<u64>) {
                     rlim_max: memory_bytes,
                 };
                 if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
-                    return Err(io::Error::last_os_error());
+                    let error = io::Error::last_os_error();
+                    // Darwin does not implement an address-space limit and reports
+                    // EINVAL. The worker still has the process-group kill and deadline;
+                    // refusing to start it would remove those too.
+                    if !(cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EINVAL)) {
+                        return Err(error);
+                    }
                 }
             }
             Ok(())

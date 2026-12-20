@@ -467,7 +467,8 @@ with tempfile.TemporaryDirectory() as scratch:
             check(toolbars.icon_path(name) is None, f"allowed-name symlink escape refused: {name}")
             candidate.unlink()
             candidate.write_bytes(b"present")
-            check(toolbars.icon_path(name) == str(candidate), f"confined regular file resolves: {name}")
+            # icon_path returns the resolved path; macOS temp dirs live behind /var -> /private/var.
+            check(toolbars.icon_path(name) == os.path.realpath(candidate), f"confined regular file resolves: {name}")
             check(toolbars.icon_path(str(candidate)) is None, f"absolute path refused: {name}")
         unknown = root / "v4-not-approved.png"
         unknown.write_bytes(b"present")

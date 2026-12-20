@@ -383,6 +383,15 @@ class PreferencesTests(unittest.TestCase):
                     self.assertEqual(prefs.settings_path(), self.root / "roaming/Narwhal3D/preferences.json")
                 with patch.dict(os.environ, {"NARWHAL3D_SETTINGS_FILE": str(self.path), "APPDATA": str(self.root / "unused")}):
                     self.assertEqual(prefs.settings_path(), self.path)
+        elif sys.platform == "darwin":
+            with patch.dict(os.environ, {**core_env, "HOME": str(home)}, clear=True):
+                expected = home / "Library/Application Support/Narwhal3D/preferences.json"
+                self.assertEqual(prefs.settings_path(), expected)
+                # macOS has no XDG split; an inherited XDG_CONFIG_HOME is ignored.
+                with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "xdg")}):
+                    self.assertEqual(prefs.settings_path(), expected)
+                with patch.dict(os.environ, {"NARWHAL3D_SETTINGS_FILE": str(self.path), "XDG_CONFIG_HOME": "/unused"}):
+                    self.assertEqual(prefs.settings_path(), self.path)
         else:
             with patch.dict(os.environ, {**core_env, "HOME": str(home)}, clear=True):
                 self.assertEqual(prefs.settings_path(), home / ".config/narwhal3d/preferences.json")
@@ -404,6 +413,11 @@ class PreferencesTests(unittest.TestCase):
                     self.assertEqual(prefs.get("theme"), "light")
                     prefs.update({"ortho": True})
                     self.assertTrue((self.root / "roaming/Narwhal3D/preferences.json").exists())
+        elif sys.platform == "darwin":
+            with patch.dict(os.environ, {**core_env, "HOME": str(self.root)}, clear=True):
+                prefs.update({"theme": "dark"})
+                path = self.root / "Library/Application Support/Narwhal3D/preferences.json"
+                self.assertEqual(json.loads(path.read_text()), {"theme": "dark"})
         else:
             with patch.dict(os.environ, {**core_env, "HOME": str(self.root)}, clear=True):
                 prefs.update({"theme": "dark"})

@@ -92,11 +92,11 @@ def process_text() -> str | None:
 
 
 def _library_name() -> str:
-    return "narwhal_application_core.dll" if sys.platform == "win32" else "libnarwhal_application_core.so"
+    return "narwhal_application_core.dll" if sys.platform == "win32" else "libnarwhal_application_core.dylib" if sys.platform == "darwin" else "libnarwhal_application_core.so"
 
 
 def _platform_tag() -> str:
-    system = "windows" if sys.platform == "win32" else sys.platform
+    system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
     return f"{system}-{machine}"
 

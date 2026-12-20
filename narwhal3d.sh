@@ -13,26 +13,43 @@ runtime_platform="$(uname -s 2>/dev/null || printf unknown)"
 runtime_arch="$(uname -m 2>/dev/null || printf unknown)"
 case "$runtime_platform" in
   Linux*) runtime_platform=linux ;;
+  Darwin*) runtime_platform=macos ;;
   MINGW*|MSYS*|CYGWIN*) runtime_platform=windows ;;
   *) runtime_platform="$(printf '%s' "$runtime_platform" | tr '[:upper:]' '[:lower:]')" ;;
 esac
 case "$runtime_arch" in
   amd64|x86-64) runtime_arch=x86_64 ;;
-  aarch64|armv8*) runtime_arch=arm64 ;;
+  aarch64|armv8*|arm64) runtime_arch=arm64 ;;
 esac
 case "${runtime_platform}-${runtime_arch}" in
   linux-x86_64) native_target=x86_64-unknown-linux-gnu ;;
   linux-arm64) native_target=aarch64-unknown-linux-gnu ;;
+  macos-arm64) native_target=aarch64-apple-darwin ;;
   windows-x86_64) native_target=x86_64-pc-windows-msvc ;;
   *) native_target= ;;
 esac
 
 # Prefer the patched application runtime when it is available, then the stock bundle.
 BLENDER="${ROOT}/tools/blender-patched/blender"
+[ -x "$BLENDER" ] || BLENDER="${ROOT}/tools/blender-patched/Blender.app/Contents/MacOS/Blender"
 [ -x "$BLENDER" ] || BLENDER="${ROOT}/tools/blender-5.2.2-linux-x64/blender"
+[ -x "$BLENDER" ] || BLENDER="${ROOT}/tools/blender-5.2.2-macos-arm64/Blender.app/Contents/MacOS/Blender"
 
 LOCAL_RUNTIME_BIN="$ROOT/runtime/${runtime_platform}-${runtime_arch}/bin"
 case "$runtime_platform" in
+  macos)
+    native_prefix=lib
+    native_suffix=.dylib
+    document_core_name=narwhal-document-core
+    if [ -d "$ROOT/tools/blender-patched/Blender.app" ]; then
+      OCCT_LIBRARY_DIR="$ROOT/tools/blender-patched/Blender.app/Contents/Resources/5.2/python/lib/python3.13/site-packages/cadquery_ocp_novtk.libs"
+      [ -d "$OCCT_LIBRARY_DIR" ] || OCCT_LIBRARY_DIR="$ROOT/tools/blender-patched/Blender.app/Contents/Resources/5.2/python/lib/python3.13/site-packages/OCP/.dylibs"
+    fi
+    if [ -d "${OCCT_LIBRARY_DIR:-}" ]; then
+      DYLD_LIBRARY_PATH="$OCCT_LIBRARY_DIR"
+      export DYLD_LIBRARY_PATH
+    fi
+    ;;
   linux)
     native_prefix=lib
     native_suffix=.so

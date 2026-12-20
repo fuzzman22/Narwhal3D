@@ -57,7 +57,8 @@ def _sha(path) -> str:
 
 def _platform_tag() -> str:
     machine = platform.machine().lower()
-    return f"{sys.platform}-{'x86_64' if machine == 'amd64' else machine}"
+    system = {'darwin': 'macos'}.get(sys.platform, sys.platform)
+    return f"{system}-{'x86_64' if machine == 'amd64' else machine}"
 
 
 def _host_path() -> str:
@@ -287,7 +288,11 @@ def writer() -> str:
 def shadow_dir() -> Path:
     """<data dir>/mirror-shadow, the data dir being $NARWHAL3D_DATA_DIR or
     ~/.local/share/narwhal3d (as file_commands; a UI module)."""
-    base = os.environ.get("NARWHAL3D_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".local", "share", "narwhal3d")
+    base = os.environ.get("NARWHAL3D_DATA_DIR")
+    if not base:
+        base = (os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Narwhal3D")
+                if sys.platform == "darwin"
+                else os.path.join(os.path.expanduser("~"), ".local", "share", "narwhal3d"))
     return Path(base) / "mirror-shadow"
 
 

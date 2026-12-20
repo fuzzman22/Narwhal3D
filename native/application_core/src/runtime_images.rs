@@ -227,6 +227,29 @@ pub(crate) fn loaded_library_paths() -> Result<Vec<String>, Failure> {
         Ok(std::fs::metadata(path)?.ino())
     })
 }
+/// The loader's image table on macOS, read through dyld itself (never a path search).
+#[cfg(target_os = "macos")]
+pub(crate) fn loaded_library_paths() -> Result<Vec<String>, Failure> {
+    use std::ffi::CStr;
+
+    unsafe extern "C" {
+        fn _dyld_image_count() -> u32;
+        fn _dyld_get_image_name(index: u32) -> *const std::ffi::c_char;
+    }
+
+    let mut paths = std::collections::BTreeSet::new();
+    // SAFETY: dyld owns the image table; every index below the count is valid and
+    // each returned name is a NUL-terminated string valid for the process lifetime.
+    unsafe {
+        for index in 0.._dyld_image_count() {
+            let name = _dyld_get_image_name(index);
+            if !name.is_null() {
+                paths.insert(CStr::from_ptr(name).to_string_lossy().into_owned());
+            }
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
 #[cfg(windows)]
 pub(crate) fn loaded_library_paths() -> Result<Vec<String>, Failure> {
     let failed = |what: &str| {
@@ -271,7 +294,7 @@ pub(crate) fn loaded_library_paths() -> Result<Vec<String>, Failure> {
     }
     Ok(paths.into_iter().collect())
 }
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn loaded_library_paths() -> Result<Vec<String>, Failure> {
     Err(Failure::Changed(
         "runtime library identity is unsupported on this platform".into(),

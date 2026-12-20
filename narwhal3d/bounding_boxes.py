@@ -30,7 +30,7 @@ class NativeBoundingBoxError(RuntimeError):
 def _library_name():
     if sys.platform == "win32":
         return "narwhal_pure_core.dll"
-    return "libnarwhal_pure_core.so"
+    return "libnarwhal_pure_core.dylib" if sys.platform == "darwin" else "libnarwhal_pure_core.so"
 
 
 def _binding():

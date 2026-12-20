@@ -77,12 +77,15 @@ _cdll_factory = ctypes.CDLL
 def _library_name():
     if sys.platform == "win32":
         return "narwhal_platform_core.dll"
-    return "libnarwhal_platform_core.so"
+    return "libnarwhal_platform_core.dylib" if sys.platform == "darwin" else "libnarwhal_platform_core.so"
 
 
 def _platform_key():
     if sys.platform == "win32":
         return "windows-x86_64"
+    if sys.platform == "darwin":
+        machine = os.uname().machine.lower()
+        return "macos-arm64" if machine in ("arm64", "aarch64") else "macos-x86_64"
     return "linux-x86_64"
 
 

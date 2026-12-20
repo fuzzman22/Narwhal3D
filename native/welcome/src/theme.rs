@@ -30,6 +30,7 @@ fn settings_path(os: &str, env: &impl Fn(&str) -> Option<OsString>) -> Option<Pa
     let (os, folder) = match os {
         "windows" => (Os::Windows, "Narwhal3D"),
         "linux" => (Os::Linux, "narwhal3d"),
+        "macos" | "darwin" => (Os::MacOs, "Narwhal3D"),
         // No settings location is defined elsewhere; the default theme applies.
         _ => return None,
     };
@@ -239,6 +240,10 @@ mod tests {
         for (os, expected) in [
             ("linux", "/xdg/narwhal3d/preferences.json"),
             ("windows", "/roaming/Narwhal3D/preferences.json"),
+            (
+                "macos",
+                "/home/test/Library/Application Support/Narwhal3D/preferences.json",
+            ),
         ] {
             assert_eq!(
                 settings_path(os, &env(&values)),

@@ -20,7 +20,8 @@ if [[ ! -x "$TARGET/release/narwhal-source-tools" ]]; then
   if systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 -p CPUQuota=200% true >/dev/null 2>&1; then
     systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 -p CPUQuota=200% "${BUILD[@]}" >&2
   else
-    (ulimit -v 3145728; "${BUILD[@]}") >&2
+    # macOS has no enforceable address-space limit; the two-job build still runs.
+    (ulimit -v 3145728 2>/dev/null || true; "${BUILD[@]}") >&2
   fi
 fi
 if [[ "$(source_pin)" != "$PIN" ]]; then

@@ -253,7 +253,13 @@ fn data_dir() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".local").join("share").join("narwhal3d")
+    if cfg!(target_os = "macos") {
+        home.join("Library")
+            .join("Application Support")
+            .join("Narwhal3D")
+    } else {
+        home.join(".local").join("share").join("narwhal3d")
+    }
 }
 
 fn request_path() -> PathBuf {

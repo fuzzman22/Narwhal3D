@@ -14,14 +14,14 @@ pub use narwhal_platform_host as host;
 mod portal;
 
 use std::collections::VecDeque;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::ffi::c_void;
 use std::mem::{align_of, size_of};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 use std::str;
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -38,10 +38,10 @@ const ERROR_INVALID_UTF8: u32 = 3;
 const ERROR_EMBEDDED_NUL: u32 = 4;
 #[cfg(windows)]
 const ERROR_INVALID_WINDOW: u32 = 5;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const ERROR_SYSTEM: u32 = 6;
 const ERROR_INVALID_TOKEN: u32 = 7;
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 const ERROR_PENDING_FULL: u32 = 8;
 #[cfg(windows)]
 const ERROR_INVALID_PATH_ENCODING: u32 = 9;
@@ -61,7 +61,7 @@ const MAX_FILTERS: usize = 64;
 const MAX_FILTER_FIELD_BYTES: usize = 4 * 1024;
 const MAX_FILTER_UTF16_UNITS: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 512 * 1024;
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 const MAX_PENDING_RESULTS: usize = 32;
 
 #[repr(C)]
@@ -271,14 +271,14 @@ struct PendingResult {
 }
 
 static PENDING: OnceLock<Mutex<VecDeque<PendingResult>>> = OnceLock::new();
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 fn pending_results() -> &'static Mutex<VecDeque<PendingResult>> {
     PENDING.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn next_token() -> u64 {
     loop {
         let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -288,7 +288,7 @@ fn next_token() -> u64 {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn retain_path(path: Vec<u8>) -> Result<u64, AbiError> {
     let mut pending = pending_results()
         .lock()
@@ -326,7 +326,7 @@ unsafe fn copy_bytes(output: *mut u8, capacity: usize, bytes: &[u8]) -> Result<b
     Ok(true)
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 unsafe fn finish_selected_path(
     path: String,
     output: *mut u8,
@@ -550,6 +550,545 @@ mod windows {
     }
 }
 
+/// Native macOS dialogs through AppKit and the Objective-C runtime.
+///
+/// The ABI is the same as on Windows: a synchronous call that fills a bounded
+/// caller-owned result. AppKit is not thread safe, so a call from a non-main
+/// thread reports `STATUS_UNAVAILABLE` instead of risking a crash. The Win32
+/// owner-window handle has no macOS meaning here; the panels are app-modal.
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use std::ffi::{c_char, CStr, CString};
+    use std::path::Path;
+
+    type Id = *mut c_void;
+    type Sel = *const c_void;
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+    #[link(name = "Foundation", kind = "framework")]
+    extern "C" {}
+
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+        fn pthread_main_np() -> i32;
+    }
+
+    fn class(name: &str) -> Id {
+        let name = CString::new(name).expect("class name");
+        // SAFETY: objc_getClass only reads a NUL-terminated class name.
+        unsafe { objc_getClass(name.as_ptr()) }
+    }
+
+    fn selector(name: &str) -> Sel {
+        let name = CString::new(name).expect("selector");
+        // SAFETY: sel_registerName only reads a NUL-terminated selector name.
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    /// Pops the autorelease pool exactly once, even on an early return.
+    struct Pool(*mut c_void);
+    impl Pool {
+        fn new() -> Self {
+            // SAFETY: the runtime owns the handle until the matching pop.
+            Self(unsafe { objc_autoreleasePoolPush() })
+        }
+    }
+    impl Drop for Pool {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from the matching push and is popped once.
+            unsafe { objc_autoreleasePoolPop(self.0) };
+        }
+    }
+
+    fn on_main_thread() -> bool {
+        // SAFETY: pthread_main_np has no preconditions.
+        unsafe { pthread_main_np() == 1 }
+    }
+
+    // objc_msgSend must be called through a pointer with the callee's exact
+    // signature. Each helper below is one such signature.
+    unsafe fn send_id(object: Id, name: &str) -> Id {
+        let send: unsafe extern "C" fn(Id, Sel) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: `object` is a live Objective-C object and the selector's
+        // return/argument types match `Id`.
+        unsafe { send(object, selector(name)) }
+    }
+
+    unsafe fn send_id_arg(object: Id, name: &str, argument: Id) -> Id {
+        let send: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: as above; the method takes one object argument.
+        unsafe { send(object, selector(name), argument) }
+    }
+
+    unsafe fn send_string_class(object: Id, name: &str, argument: *const c_char) -> Id {
+        let send: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: the method takes one C string argument that outlives the call.
+        unsafe { send(object, selector(name), argument) }
+    }
+
+    unsafe fn send_void(object: Id, name: &str) {
+        let send: unsafe extern "C" fn(Id, Sel) =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: `object` is live and the selector returns nothing.
+        unsafe { send(object, selector(name)) }
+    }
+
+    unsafe fn send_void_id(object: Id, name: &str, argument: Id) {
+        let send: unsafe extern "C" fn(Id, Sel, Id) =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: as above; the method takes one object argument.
+        unsafe { send(object, selector(name), argument) }
+    }
+
+    /// Whether an object implements a selector, so optional/deprecated AppKit
+    /// methods are never sent blindly (an unknown selector raises and aborts).
+    unsafe fn responds(object: Id, name: &str) -> bool {
+        let send: unsafe extern "C" fn(Id, Sel, Sel) -> bool =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: both selectors are registered names and `object` is live.
+        unsafe { send(object, selector("respondsToSelector:"), selector(name)) }
+    }
+
+    unsafe fn send_void_bool(object: Id, name: &str, argument: bool) {
+        // BOOL is one byte on every supported Objective-C runtime.
+        let send: unsafe extern "C" fn(Id, Sel, bool) =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: as above; the method takes one BOOL argument.
+        unsafe { send(object, selector(name), argument) }
+    }
+
+    unsafe fn send_integer(object: Id, name: &str) -> isize {
+        let send: unsafe extern "C" fn(Id, Sel) -> isize =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: `object` is live and the selector returns an NSInteger.
+        unsafe { send(object, selector(name)) }
+    }
+
+    unsafe fn send_cstring(object: Id, name: &str) -> *const c_char {
+        let send: unsafe extern "C" fn(Id, Sel) -> *const c_char =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        // SAFETY: `object` is live and the selector returns a borrowed C string.
+        unsafe { send(object, selector(name)) }
+    }
+
+    fn ns_string(text: &str) -> Option<Id> {
+        let text = CString::new(text).ok()?;
+        // SAFETY: the C string outlives the call; the returned NSString is autoreleased.
+        let value =
+            unsafe { send_string_class(class("NSString"), "stringWithUTF8String:", text.as_ptr()) };
+        (!value.is_null()).then_some(value)
+    }
+
+    fn ns_array(items: &[String]) -> Option<Id> {
+        // SAFETY: every object is autoreleased in the caller's pool.
+        unsafe {
+            let array = send_id(class("NSMutableArray"), "array");
+            if array.is_null() {
+                return None;
+            }
+            for item in items {
+                let text = ns_string(item)?;
+                send_void_id(array, "addObject:", text);
+            }
+            Some(array)
+        }
+    }
+
+    /// (description, glob patterns) decoded from the shared UTF-16 block.
+    /// Mirrors `portal::decode_filters`; that module is Linux-only.
+    fn decode_filters(block: &[u16]) -> Vec<(String, Vec<String>)> {
+        block
+            .split(|unit| *unit == 0)
+            .map(String::from_utf16_lossy)
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .filter(|pair| pair.len() == 2 && !pair[0].is_empty() && !pair[1].is_empty())
+            .map(|pair| {
+                (
+                    pair[0].clone(),
+                    pair[1].split(';').map(str::to_owned).collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// 1-based index of the first matching filter, mirroring Win32.
+    fn filter_index(path: &Path, filters: &[(String, Vec<String>)]) -> u32 {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        filters
+            .iter()
+            .position(|(_, globs)| {
+                globs.iter().any(|glob| {
+                    let glob = glob.to_lowercase();
+                    glob == "*"
+                        || glob == "*.*"
+                        || glob
+                            .strip_prefix('*')
+                            .is_some_and(|tail| name.ends_with(tail))
+                })
+            })
+            .map_or(0, |index| index as u32 + 1)
+    }
+
+    /// Concrete extensions the save panel may append, in filter order.
+    fn extensions(filters: &[(String, Vec<String>)]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, globs) in filters {
+            for glob in globs {
+                let pattern = glob.trim();
+                let tail = pattern.strip_prefix('*').unwrap_or(pattern);
+                let Some(extension) = tail.strip_prefix('.') else {
+                    continue;
+                };
+                if !extension.is_empty()
+                    && extension.chars().all(|c| c.is_ascii_alphanumeric())
+                    && !out.iter().any(|seen| seen.eq_ignore_ascii_case(extension))
+                {
+                    out.push(extension.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// (folder, file name) from the ABI start path.
+    fn split_start(start: &str) -> (Option<std::path::PathBuf>, Option<String>) {
+        if start.is_empty() {
+            return (None, None);
+        }
+        let path = std::path::PathBuf::from(start);
+        if path.is_dir() {
+            return (Some(path), None);
+        }
+        (
+            path.parent()
+                .filter(|parent| parent.is_dir())
+                .map(Path::to_path_buf),
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+        )
+    }
+
+    pub(super) fn show_file_dialog(
+        kind: u32,
+        owner_value: usize,
+        title: &str,
+        start_path: &str,
+        filter_block: &[u16],
+    ) -> Result<(i32, Option<String>, u32, u32), AbiError> {
+        let _ = owner_value;
+        if !on_main_thread() {
+            return Ok((STATUS_UNAVAILABLE, None, 0, 0));
+        }
+        let _pool = Pool::new();
+        let filters = decode_filters(filter_block);
+        // SAFETY: every object is autoreleased in `_pool`, stays live until the
+        // blocking `runModal` returns, and each selector is an AppKit method
+        // with the signature the matching helper assumes.
+        let selected = unsafe {
+            let _application = send_id(class("NSApplication"), "sharedApplication");
+            let panel = if kind == DIALOG_OPEN {
+                send_id(class("NSOpenPanel"), "openPanel")
+            } else {
+                send_id(class("NSSavePanel"), "savePanel")
+            };
+            if panel.is_null() {
+                return Err(AbiError(ERROR_SYSTEM));
+            }
+            if let Some(text) = ns_string(title) {
+                send_void_id(panel, "setTitle:", text);
+            }
+            let (folder, name) = split_start(start_path);
+            if let Some(folder) = folder {
+                if let Some(text) = ns_string(&folder.to_string_lossy()) {
+                    let url = send_id_arg(class("NSURL"), "fileURLWithPath:", text);
+                    if !url.is_null() && responds(panel, "setDirectoryURL:") {
+                        send_void_id(panel, "setDirectoryURL:", url);
+                    }
+                }
+            }
+            if kind == DIALOG_SAVE {
+                if let Some(name) = name {
+                    if let Some(text) = ns_string(&name) {
+                        if responds(panel, "setNameFieldStringValue:") {
+                            send_void_id(panel, "setNameFieldStringValue:", text);
+                        }
+                    }
+                }
+                if responds(panel, "setCanCreateDirectories:") {
+                    send_void_bool(panel, "setCanCreateDirectories:", true);
+                }
+                if responds(panel, "setExtensionHidden:") {
+                    send_void_bool(panel, "setExtensionHidden:", false);
+                }
+            } else {
+                send_void_bool(panel, "setCanChooseFiles:", true);
+                send_void_bool(panel, "setCanChooseDirectories:", false);
+                send_void_bool(panel, "setAllowsMultipleSelection:", false);
+                if responds(panel, "setResolvesAliases:") {
+                    send_void_bool(panel, "setResolvesAliases:", true);
+                }
+            }
+            let allowed = extensions(&filters);
+            if !allowed.is_empty() && responds(panel, "setAllowedFileTypes:") {
+                if let Some(array) = ns_array(&allowed) {
+                    send_void_id(panel, "setAllowedFileTypes:", array);
+                }
+            }
+            let response = send_integer(panel, "runModal");
+            if response != 1 {
+                None
+            } else {
+                let url = send_id(panel, "URL");
+                let path = if url.is_null() {
+                    std::ptr::null()
+                } else {
+                    let path = send_id(url, "path");
+                    if path.is_null() {
+                        std::ptr::null()
+                    } else {
+                        send_cstring(path, "UTF8String")
+                    }
+                };
+                if path.is_null() {
+                    return Err(AbiError(ERROR_SYSTEM));
+                }
+                Some(CStr::from_ptr(path).to_string_lossy().into_owned())
+            }
+        };
+        match selected {
+            None => Ok((STATUS_CANCEL, None, 0, 0)),
+            Some(path) => {
+                let index = filter_index(Path::new(&path), &filters);
+                Ok((STATUS_OK, Some(path), index, 0))
+            }
+        }
+    }
+
+    pub(super) fn show_message_box(
+        owner_value: usize,
+        title: &str,
+        message: &str,
+    ) -> Result<(i32, u32, u32), AbiError> {
+        let _ = owner_value;
+        if !on_main_thread() {
+            return Ok((STATUS_UNAVAILABLE, CHOICE_NONE, 0));
+        }
+        let _pool = Pool::new();
+        // SAFETY: the alert is autoreleased in `_pool` and each selector is a
+        // documented NSAlert method with the helper's signature.
+        let response = unsafe {
+            let _application = send_id(class("NSApplication"), "sharedApplication");
+            let alert = send_id(class("NSAlert"), "new");
+            if alert.is_null() {
+                return Err(AbiError(ERROR_SYSTEM));
+            }
+            if let Some(text) = ns_string(title) {
+                send_void_id(alert, "setMessageText:", text);
+            }
+            if let Some(text) = ns_string(message) {
+                send_void_id(alert, "setInformativeText:", text);
+            }
+            for label in ["Yes", "No", "Cancel"] {
+                let Some(text) = ns_string(label) else {
+                    continue;
+                };
+                let button = send_id_arg(alert, "addButtonWithTitle:", text);
+                if label == "Cancel" && !button.is_null() {
+                    if let Some(escape) = ns_string("\u{1b}") {
+                        send_void_id(button, "setKeyEquivalent:", escape);
+                    }
+                }
+            }
+            let response = send_integer(alert, "runModal");
+            send_void(alert, "release");
+            response
+        };
+        let (status, choice) = match response {
+            1000 => (STATUS_OK, CHOICE_YES),
+            1001 => (STATUS_OK, CHOICE_NO),
+            1002 => (STATUS_CANCEL, CHOICE_CANCEL),
+            _ => (STATUS_ERROR, CHOICE_NONE),
+        };
+        Ok((status, choice, 0))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn block(pairs: &[(&str, &str)]) -> Vec<u16> {
+            let mut out = Vec::new();
+            for (description, glob) in pairs {
+                out.extend(description.encode_utf16());
+                out.push(0);
+                out.extend(glob.encode_utf16());
+                out.push(0);
+            }
+            out.push(0);
+            out
+        }
+
+        #[test]
+        fn filters_decode_extensions_and_indexes_like_win32() {
+            let filters =
+                decode_filters(&block(&[("Models", "*.3dm"), ("Pictures", "*.png;*.JPG")]));
+            assert_eq!(
+                filters,
+                vec![
+                    ("Models".to_string(), vec!["*.3dm".to_string()]),
+                    (
+                        "Pictures".to_string(),
+                        vec!["*.png".to_string(), "*.JPG".to_string()]
+                    ),
+                ]
+            );
+            assert_eq!(extensions(&filters), vec!["3dm", "png", "JPG"]);
+            assert_eq!(filter_index(Path::new("/x/a.3DM"), &filters), 1);
+            assert_eq!(filter_index(Path::new("/x/b.jpg"), &filters), 2);
+            assert_eq!(filter_index(Path::new("/x/c.step"), &filters), 0);
+            assert!(decode_filters(&[0]).is_empty());
+        }
+
+        #[test]
+        fn wildcard_only_filters_add_no_extension() {
+            let filters = decode_filters(&block(&[("All files", "*.*"), ("Any", "*")]));
+            assert!(extensions(&filters).is_empty());
+            assert_eq!(filter_index(Path::new("/x/no-extension"), &filters), 1);
+        }
+
+        #[test]
+        fn off_main_thread_reports_unavailable_without_touching_appkit() {
+            std::thread::spawn(|| {
+                assert_eq!(
+                    show_file_dialog(DIALOG_OPEN, 0, "Open", "", &[]).unwrap(),
+                    (STATUS_UNAVAILABLE, None, 0, 0)
+                );
+                assert_eq!(
+                    show_message_box(0, "Question", "Continue?").unwrap(),
+                    (STATUS_UNAVAILABLE, CHOICE_NONE, 0)
+                );
+            })
+            .join()
+            .unwrap();
+        }
+    }
+}
+
+/// System font file lookup through CoreText on macOS.
+#[cfg(target_os = "macos")]
+mod macos_fonts {
+    use std::ffi::{c_char, c_void, CStr, CString};
+
+    type CFTypeRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFURLRef = *const c_void;
+    type CTFontRef = *const c_void;
+    type CFIndex = isize;
+    type CFStringEncoding = u32;
+
+    const CF_STRING_ENCODING_UTF8: CFStringEncoding = 0x0800_0100;
+    const CF_URL_POSIX_PATH_STYLE: CFIndex = 0;
+
+    #[link(name = "CoreText", kind = "framework")]
+    extern "C" {
+        static kCTFontURLAttribute: CFStringRef;
+        fn CTFontCreateWithName(name: CFStringRef, size: f64, matrix: *const c_void) -> CTFontRef;
+        fn CTFontCopyAttribute(font: CTFontRef, attribute: CFStringRef) -> CFTypeRef;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFStringCreateWithCString(
+            allocator: CFTypeRef,
+            text: *const c_char,
+            encoding: CFStringEncoding,
+        ) -> CFStringRef;
+        fn CFURLCopyFileSystemPath(url: CFURLRef, style: CFIndex) -> CFStringRef;
+        fn CFStringGetLength(text: CFStringRef) -> CFIndex;
+        fn CFStringGetMaximumSizeForEncoding(
+            length: CFIndex,
+            encoding: CFStringEncoding,
+        ) -> CFIndex;
+        fn CFStringGetCString(
+            text: CFStringRef,
+            buffer: *mut c_char,
+            capacity: CFIndex,
+            encoding: CFStringEncoding,
+        ) -> u8;
+        fn CFRelease(value: CFTypeRef);
+    }
+
+    /// The file backing a family name, or None when CoreText has no such font.
+    pub fn system_lookup(family: &str) -> Option<std::path::PathBuf> {
+        let family = CString::new(family).ok()?;
+        // SAFETY: every CoreFoundation value below is created here, used only while
+        // live, and released exactly once; buffers are sized from the API's own
+        // length query and the C string is NUL terminated.
+        unsafe {
+            let name = CFStringCreateWithCString(
+                std::ptr::null(),
+                family.as_ptr(),
+                CF_STRING_ENCODING_UTF8,
+            );
+            if name.is_null() {
+                return None;
+            }
+            let font = CTFontCreateWithName(name, 12.0, std::ptr::null());
+            CFRelease(name);
+            if font.is_null() {
+                return None;
+            }
+            let url = CTFontCopyAttribute(font, kCTFontURLAttribute);
+            CFRelease(font);
+            if url.is_null() {
+                return None;
+            }
+            let path = CFURLCopyFileSystemPath(url, CF_URL_POSIX_PATH_STYLE);
+            CFRelease(url);
+            if path.is_null() {
+                return None;
+            }
+            let capacity =
+                CFStringGetMaximumSizeForEncoding(CFStringGetLength(path), CF_STRING_ENCODING_UTF8)
+                    + 1;
+            let mut buffer = vec![0 as c_char; usize::try_from(capacity).unwrap_or(1024)];
+            let written =
+                CFStringGetCString(path, buffer.as_mut_ptr(), capacity, CF_STRING_ENCODING_UTF8)
+                    != 0;
+            CFRelease(path);
+            written.then(|| {
+                std::path::PathBuf::from(
+                    CStr::from_ptr(buffer.as_ptr())
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            })
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_system_font_resolves_to_an_existing_file() {
+            let path = super::system_lookup("Helvetica").expect("Helvetica is installed");
+            assert!(path.is_file(), "{path:?}");
+        }
+    }
+}
+
 unsafe fn file_dialog_impl(
     request: *const NarwhalFileDialogRequestV1,
     result: *mut NarwhalDialogResultV1,
@@ -669,7 +1208,49 @@ unsafe fn file_dialog_impl(
                     }
                 }
             }
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(target_os = "macos")]
+            {
+                match macos::show_file_dialog(
+                    request.dialog_kind,
+                    request.owner_window,
+                    title,
+                    start_path,
+                    &filters,
+                ) {
+                    Err(error) => set_dialog_error(&mut output, error),
+                    Ok((STATUS_UNAVAILABLE, _, _, _)) => {
+                        output.status = STATUS_UNAVAILABLE;
+                        output.error_code = ERROR_NONE;
+                    }
+                    Ok((STATUS_CANCEL, _, filter_index, _)) => {
+                        output.status = STATUS_CANCEL;
+                        output.error_code = ERROR_NONE;
+                        output.selected_filter_index = filter_index;
+                    }
+                    Ok((STATUS_ERROR, _, filter_index, system_error)) => {
+                        output.status = STATUS_ERROR;
+                        output.error_code = ERROR_SYSTEM;
+                        output.system_error = system_error;
+                        output.selected_filter_index = filter_index;
+                    }
+                    Ok((STATUS_OK, Some(path), filter_index, _)) => {
+                        // SAFETY: The caller-owned output contract was validated above.
+                        if let Err(error) = unsafe {
+                            finish_selected_path(
+                                path,
+                                request.output,
+                                request.output_capacity,
+                                filter_index,
+                                &mut output,
+                            )
+                        } {
+                            set_dialog_error(&mut output, error);
+                        }
+                    }
+                    _ => set_dialog_error(&mut output, AbiError(ERROR_SYSTEM)),
+                }
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             {
                 let _ = (title, start_path, filters, request.owner_window);
                 output.status = STATUS_UNAVAILABLE;
@@ -731,7 +1312,23 @@ unsafe fn message_box_impl(
                     output.system_error = system_error;
                 }
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            {
+                match macos::show_message_box(request.owner_window, title, message) {
+                    Err(error) => set_message_error(&mut output, error),
+                    Ok((status, choice, system_error)) => {
+                        output.status = status;
+                        output.choice = choice;
+                        output.error_code = if status == STATUS_ERROR {
+                            ERROR_SYSTEM
+                        } else {
+                            ERROR_NONE
+                        };
+                        output.system_error = system_error;
+                    }
+                }
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
             {
                 let _ = (title, message, request.owner_window);
                 output.status = STATUS_UNAVAILABLE;
@@ -843,8 +1440,10 @@ unsafe fn font_path_impl(
     };
     #[cfg(target_os = "linux")]
     let found = fonts::system_lookup(family);
+    #[cfg(target_os = "macos")]
+    let found = macos_fonts::system_lookup(family);
     // No font lookup on other platforms yet: report it as unavailable.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let found: Option<std::path::PathBuf> = {
         let _ = family;
         None
@@ -869,7 +1468,7 @@ pub extern "C" fn narwhal_platform_core_abi_version() -> u32 {
     ABI_VERSION
 }
 
-/// Opens one native file dialog on Windows and writes only to caller-owned storage.
+/// Opens one native file dialog on Windows or macOS and writes only to caller-owned storage.
 ///
 /// # Safety
 ///
@@ -926,7 +1525,7 @@ pub extern "C" fn narwhal_platform_dialog_result_discard_v1(token: u64) -> i32 {
     .unwrap_or(STATUS_ERROR)
 }
 
-/// Opens one native Yes/No/Cancel message box on Windows.
+/// Opens one native Yes/No/Cancel message box on Windows or macOS.
 ///
 /// # Safety
 ///
@@ -1151,7 +1750,7 @@ mod tests {
         assert_eq!(result.error_code, ERROR_LIMIT_EXCEEDED);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn exported_dialogs_are_unavailable_off_windows() {
         // Never reach the developer's real desktop portal from a test.

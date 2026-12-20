@@ -13,6 +13,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 ENVIRONMENT = "NARWHAL_DOCUMENT_ADMISSION_HINTS"
@@ -139,8 +140,12 @@ def read_hints():
 
 
 def _store_dir():
-    return (os.environ.get("NARWHAL3D_DATA_DIR")
-            or Path.home() / ".local" / "share" / "narwhal3d")
+    explicit = os.environ.get("NARWHAL3D_DATA_DIR")
+    if explicit:
+        return Path(explicit)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Narwhal3D"
+    return Path.home() / ".local" / "share" / "narwhal3d"
 
 
 @contextmanager

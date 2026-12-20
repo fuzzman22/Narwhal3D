@@ -92,6 +92,8 @@ def ui_core():
 def library_file(stem: str) -> str:
     if sys.platform == "win32":
         return f"{stem}.dll"
+    if sys.platform == "darwin":
+        return f"lib{stem}.dylib"
     return f"lib{stem}.so"
 
 
