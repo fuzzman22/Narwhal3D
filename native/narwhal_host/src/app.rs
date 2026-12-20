@@ -526,7 +526,7 @@ pub const HOST_RUN_COMMANDS: [&str; 55] = [
 
 /// Chrome command keys the host runs itself (view commands and history), besides the
 /// native catalog's.
-pub const HOST_CHROME_KEYS: [&str; 22] = [
+pub const HOST_CHROME_KEYS: [&str; 23] = [
     "units",
     "picture",
     "viewcapturetofile",
@@ -543,6 +543,7 @@ pub const HOST_CHROME_KEYS: [&str; 22] = [
     "undo",
     "redo",
     "maxviewport",
+    "nextviewport",
     "4view",
     "setview",
     "setdisplaymode",
@@ -1002,6 +1003,10 @@ impl App {
         let s = &mut self.scene;
         if name.eq_ignore_ascii_case("MaxViewport") {
             s.maximize(!s.maximized);
+            return Some(Ok(()));
+        }
+        if name.eq_ignore_ascii_case("NextViewport") {
+            s.next_viewport();
             return Some(Ok(()));
         }
         // MEASURED (help: viewport_arrangement): the active viewport splits or closes.

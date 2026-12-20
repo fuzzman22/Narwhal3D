@@ -268,6 +268,71 @@ impl App {
 mod viewports {
     use super::super::tests::{four_views, typed};
 
+    #[test]
+    fn next_viewport_cycles_in_layout_order_and_wraps() {
+        let mut a = four_views();
+        a.scene.active = 0;
+        for expected in [1, 2, 3, 0] {
+            typed(&mut a, "NextViewport\n");
+            assert_eq!(a.scene.active, expected);
+        }
+    }
+
+    #[test]
+    fn next_viewport_moves_the_active_title_highlight() {
+        let mut a = four_views();
+        for expected in [2, 3, 0, 1] {
+            typed(&mut a, "NextViewport\n");
+            assert_eq!(a.hud.marks.active_view, Some(expected));
+            assert_eq!(a.hud.marks.views[expected].1, a.scene.views[expected].name);
+        }
+    }
+
+    #[test]
+    fn next_viewport_preserves_each_camera_and_construction_plane() {
+        let mut a = four_views();
+        for (i, view) in a.scene.views.iter_mut().enumerate() {
+            view.camera.target[0] = i as f64 + 0.25;
+            view.camera.cplane[0][2] = i as f64 + 0.5;
+        }
+        let before = a.scene.views.clone();
+        for _ in 0..4 {
+            typed(&mut a, "NextViewport\n");
+            assert_eq!(a.scene.views, before);
+            assert_eq!(
+                a.runner.cplane.origin,
+                before[a.scene.active].camera.cplane[0]
+            );
+        }
+    }
+
+    #[test]
+    fn next_viewport_with_one_view_is_a_successful_no_op() {
+        let mut a = four_views();
+        for _ in 0..3 {
+            a.scene.close_view().unwrap();
+        }
+        a.sync();
+        let before = a.scene.layout_json();
+        assert_eq!(a.view_command("NextViewport"), Some(Ok(())));
+        typed(&mut a, "NextViewport\n");
+        assert_eq!(a.scene.layout_json(), before);
+        assert_eq!(a.hud.marks.active_view, Some(0));
+    }
+
+    #[test]
+    fn next_viewport_keeps_maximized_layout() {
+        let mut a = four_views();
+        a.scene.maximize(true);
+        typed(&mut a, "NextViewport\n");
+        assert!(a.scene.maximized);
+        assert_eq!(a.scene.visible_views(), vec![2]);
+        assert_eq!(a.hud.marks.active_view, Some(0));
+        a.scene.maximize(false);
+        assert_eq!(a.scene.visible_views(), vec![0, 1, 2, 3]);
+        assert_eq!(a.scene.active, 2);
+    }
+
     /// Split, close and a divider drag; the panes (cameras, CPlanes, rectangles) are
     /// saved with the document and come back on Open.
     #[test]

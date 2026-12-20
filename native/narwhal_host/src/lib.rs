@@ -174,6 +174,22 @@ impl Scene {
         }
     }
 
+    /// Activate the next pane in layout order, wrapping to the first. A maximized
+    /// layout stays maximized and displays the newly active pane.
+    pub fn next_viewport(&mut self) {
+        if self.views.len() <= 1 {
+            return;
+        }
+        self.active = if self.active >= self.views.len() - 1 {
+            0
+        } else {
+            self.active + 1
+        };
+        if self.maximized {
+            self.refresh_wires();
+        }
+    }
+
     /// The visible view under window pixel `(x, y)`.
     pub fn view_at(&self, x: f64, y: f64) -> Option<usize> {
         self.visible_views()
